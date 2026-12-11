@@ -42,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvUrl: TextView
     private lateinit var ivQr: ImageView
     private lateinit var tvLastRun: TextView
+    private lateinit var tvDiagnostics: TextView
     private lateinit var spScripts: Spinner
     private var scriptMetas: List<ScriptEngine.ScriptMeta> = emptyList()
 
@@ -54,6 +55,16 @@ class MainActivity : AppCompatActivity() {
             ).show()
             refreshStatus()
         }
+    }
+
+    // Live refresh when the Shizuku binder connects or dies (e.g. the user
+    // starts/stops the service in the Shizuku app, or it dies on reboot).
+    // refreshStatus() is thread-safe (it posts to the executor, then UI).
+    private val shizukuBinderReceivedListener = Shizuku.OnBinderReceivedListener {
+        refreshStatus()
+    }
+    private val shizukuBinderDeadListener = Shizuku.OnBinderDeadListener {
+        refreshStatus()
     }
 
     private val mediaProjectionLauncher = registerForActivityResult(
@@ -76,18 +87,37 @@ class MainActivity : AppCompatActivity() {
         tvUrl = findViewById(R.id.tvUrl)
         ivQr = findViewById(R.id.ivQr)
         tvLastRun = findViewById(R.id.tvLastRun)
+        tvDiagnostics = findViewById(R.id.tvDiagnostics)
         spScripts = findViewById(R.id.spScripts)
 
         findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         findViewById<Button>(R.id.btnShizuku).setOnClickListener {
-            if (!ShellRunner.isShizukuAvailable()) {
-                Toast.makeText(this, "未检测到 Shizuku（请先安装并激活 Shizuku）", Toast.LENGTH_LONG).show()
-            } else {
-                ShellRunner.requestShizukuPermission(SHIZUKU_REQ_CODE)
+            // The old button did nothing when pingBinder() was false. Now it
+            // says exactly why and opens Shizuku so the user can start it.
+            when (ShellRunner.shizukuState(this)) {
+                ShellRunner.ShizukuState.NOT_INSTALLED -> {
+                    Toast.makeText(this, "未安装 Shizuku，正在打开应用商店页面", Toast.LENGTH_LONG).show()
+                    ShellRunner.openShizukuApp(this)
+                }
+                ShellRunner.ShizukuState.INSTALLED_NOT_RUNNING -> {
+                    Toast.makeText(this, "Shizuku 已安装但服务未运行，正在打开 Shizuku（请在里面点「启动」）", Toast.LENGTH_LONG).show()
+                    ShellRunner.openShizukuApp(this)
+                }
+                else -> ShellRunner.requestShizukuPermission(SHIZUKU_REQ_CODE)
             }
         }
+        findViewById<Button>(R.id.btnOpenShizuku).setOnClickListener {
+            if (!ShellRunner.openShizukuApp(this)) {
+                Toast.makeText(this, "打不开 Shizuku（未安装？）", Toast.LENGTH_LONG).show()
+            }
+        }
+        findViewById<Button>(R.id.btnRecheck).setOnClickListener {
+            refreshStatus()
+            refreshDiagnostics()
+        }
+        findViewById<Button>(R.id.btnTestRoot).setOnClickListener { testRoot() }
         findViewById<Button>(R.id.btnServer).setOnClickListener { toggleServer() }
         findViewById<Button>(R.id.btnMediaProjection).setOnClickListener { toggleMediaProjection() }
         findViewById<Button>(R.id.btnCopyUrl).setOnClickListener { copyUrl() }
@@ -95,13 +125,18 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnRunScript).setOnClickListener { runSelectedScript() }
 
         Shizuku.addRequestPermissionResultListener(shizukuListener)
+        Shizuku.addBinderReceivedListener(shizukuBinderReceivedListener)
+        Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
         requestNotificationPermissionIfNeeded()
         loadScripts()
         refreshStatus()
+        refreshDiagnostics()
     }
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(shizukuListener)
+        Shizuku.removeBinderReceivedListener(shizukuBinderReceivedListener)
+        Shizuku.removeBinderDeadListener(shizukuBinderDeadListener)
         super.onDestroy()
     }
 
@@ -199,8 +234,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshStatus() {
         executor.execute {
             val a11y = TestBridgeService.isEnabled()
-            val shizuku = ShellRunner.isShizukuAvailable()
-            val shizukuAuth = ShellRunner.isShizukuAuthorized()
+            val shizukuText = ShellRunner.shizukuStateText(this)
             val root = ShellRunner.isRootAvailable()
             val mp = ScreenshotHelper.isMediaProjectionActive()
             val server = BridgeForegroundService.server
@@ -211,7 +245,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 val sb = StringBuilder()
                 sb.append("无障碍服务：").append(if (a11y) "已开启 ✓" else "未开启 ✗（手势不可用）").append("\n")
-                sb.append("Shizuku：").append(if (!shizuku) "未运行" else if (shizukuAuth) "已授权 ✓" else "运行中，未授权").append("\n")
+                sb.append("Shizuku：").append(shizukuText).append("\n")
                 sb.append("Root：").append(if (root) "有 ✓" else "无").append("\n")
                 sb.append("屏幕录制：").append(if (mp) "已启动" else "未启动").append("\n")
                 sb.append("服务：").append(if (running) "运行中（端口 $port）" else "未启动")
@@ -232,6 +266,67 @@ class MainActivity : AppCompatActivity() {
                     tvUrl.text = "服务未启动"
                     ivQr.setImageBitmap(null)
                 }
+            }
+        }
+    }
+
+    // -- Permission diagnostics -------------------------------------------
+    // Runs the real checks (10s root timeout) on a background thread and
+    // shows the raw result, so "not detected" is never a black box again.
+
+    private fun refreshDiagnostics() {
+        executor.execute {
+            val diag = ShellRunner.diagnostics(this)
+            runOnUiThread { tvDiagnostics.text = formatDiagnostics(diag) }
+        }
+    }
+
+    private fun formatDiagnostics(diag: org.json.JSONObject): String {
+        fun section(key: String, label: String): String {
+            val o = diag.optJSONObject(key) ?: return "$label：未知\n"
+            val sb = StringBuilder()
+            sb.append(label).append("：").append(o.optString("detail", o.optString("state"))).append("\n")
+            sb.append("  检查：").append(o.optString("check")).append("\n")
+            if (key == "root") {
+                sb.append("  原始输出：stdout=[").append(o.optString("stdout"))
+                    .append("] stderr=[").append(o.optString("stderr"))
+                    .append("] exit=").append(o.optInt("exitCode"))
+                    .append(" 超时=").append(o.optBoolean("timedOut"))
+                    .append(" su路径=").append(if (o.isNull("suPath")) "（未找到）" else o.optString("suPath"))
+                    .append("\n")
+            }
+            if (key == "shizuku") {
+                sb.append("  已安装=").append(o.optBoolean("installed"))
+                    .append(" 运行中=").append(o.optBoolean("running"))
+                    .append(" 已授权=").append(o.optBoolean("authorized")).append("\n")
+            }
+            return sb.toString()
+        }
+        return buildString {
+            append(section("accessibility", "无障碍"))
+            append(section("shizuku", "Shizuku"))
+            append(section("root", "Root"))
+            append(section("mediaProjection", "屏幕录制"))
+        }
+    }
+
+    /** Explicit root test: forces a fresh `su -c id` (10s) and shows the raw output. */
+    private fun testRoot() {
+        tvDiagnostics.text = "正在测试 Root（su -c id，10 秒超时）…"
+        executor.execute {
+            val check = ShellRunner.recheckRoot()
+            val raw = buildString {
+                append("Root 测试（su -c id，10 秒超时）：\n")
+                append("  结果：").append(if (check.granted) "已拿到 root ✓ (uid=0)" else "未拿到 root").append("\n")
+                append("  stdout=[").append(check.stdout).append("]\n")
+                append("  stderr=[").append(check.stderr).append("]\n")
+                append("  exit=").append(check.exitCode).append(" 超时=").append(check.timedOut)
+                    .append(" su路径=").append(check.suPath ?: "（未找到）").append("\n")
+                append("  若未拿到：请确认已在 Magisk/KernelSU 里给「Muse 测试桥」授权；若弹过授权窗但点了拒绝，需在 Magisk/KernelSU 里把授权改回允许再点「测试 Root」。")
+            }
+            runOnUiThread {
+                tvDiagnostics.text = raw
+                refreshStatus()
             }
         }
     }

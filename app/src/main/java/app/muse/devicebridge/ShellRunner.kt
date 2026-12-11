@@ -1,5 +1,9 @@
 package app.muse.devicebridge
 
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.util.Log
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
@@ -36,10 +40,31 @@ object ShellRunner {
         }
     }
 
-    @Volatile
-    private var cachedRoot: Boolean? = null
+    const val SHIZUKU_PACKAGE = "rikka.shizuku"
 
-    fun isShizukuAvailable(): Boolean {
+    // -- Shizuku state: three separate checks, not one black box ------------
+    // pingBinder() alone cannot tell "not installed" from "installed but the
+    // service died" (wireless-debugging activation does NOT survive a reboot).
+    // Split it so the UI can say exactly what is wrong and what to do.
+
+    enum class ShizukuState {
+        NOT_INSTALLED,          // Shizuku app not installed at all
+        INSTALLED_NOT_RUNNING,  // installed, but the service is not running
+        RUNNING_UNAUTHORIZED,   // service running, permission not granted yet
+        AUTHORIZED,             // running + granted
+    }
+
+    fun isShizukuInstalled(context: Context): Boolean {
+        return try {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun isShizukuRunning(): Boolean {
         return try {
             Shizuku.pingBinder()
         } catch (e: Exception) {
@@ -48,10 +73,27 @@ object ShellRunner {
         }
     }
 
+    fun shizukuState(context: Context): ShizukuState {
+        if (!isShizukuInstalled(context)) return ShizukuState.NOT_INSTALLED
+        if (!isShizukuRunning()) return ShizukuState.INSTALLED_NOT_RUNNING
+        return if (isShizukuAuthorized()) ShizukuState.AUTHORIZED else ShizukuState.RUNNING_UNAUTHORIZED
+    }
+
+    fun shizukuStateText(context: Context): String = when (shizukuState(context)) {
+        ShizukuState.NOT_INSTALLED -> "未安装（请先安装 Shizuku App）"
+        ShizukuState.INSTALLED_NOT_RUNNING -> "已安装但未运行（请在 Shizuku App 内启动服务；无线调试激活重启手机后会失效）"
+        ShizukuState.RUNNING_UNAUTHORIZED -> "运行中，未授权（点「请求 Shizuku 授权」）"
+        ShizukuState.AUTHORIZED -> "已授权 ✓"
+    }
+
+    fun isShizukuAvailable(): Boolean {
+        return isShizukuRunning()
+    }
+
     fun isShizukuAuthorized(): Boolean {
         return try {
-            isShizukuAvailable() &&
-                Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED
+            isShizukuRunning() &&
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         } catch (e: Exception) {
             false
         }
@@ -59,18 +101,135 @@ object ShellRunner {
 
     fun requestShizukuPermission(code: Int) {
         try {
-            if (isShizukuAvailable()) Shizuku.requestPermission(code)
+            if (isShizukuRunning()) Shizuku.requestPermission(code)
         } catch (e: Exception) {
             Log.w(TAG, "Shizuku requestPermission failed: ${e.message}")
         }
     }
 
+    /** Open the Shizuku app; if it is not installed, open its store page. */
+    fun openShizukuApp(context: Context): Boolean {
+        return try {
+            val launch = context.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launch != null) {
+                context.startActivity(launch)
+            } else {
+                val store = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$SHIZUKU_PACKAGE")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(store)
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "open Shizuku failed: ${e.message}")
+            false
+        }
+    }
+
+    // -- Root detection: never cache a false result --------------------------
+
+    data class RootCheck(
+        val granted: Boolean,
+        val stdout: String,
+        val stderr: String,
+        val exitCode: Int,
+        val timedOut: Boolean,
+        val suPath: String?,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("granted", granted)
+            put("stdout", stdout)
+            put("stderr", stderr)
+            put("exitCode", exitCode)
+            put("timedOut", timedOut)
+            put("suPath", suPath ?: JSONObject.NULL)
+        }
+    }
+
+    /** Only a confirmed grant is cached. A false result is never cached: if
+     *  the first check ran before the user granted root (or timed out while
+     *  the Magisk/KernelSU prompt was waiting), it must not stick forever. */
+    @Volatile
+    private var rootGrantedOnce = false
+
+    /**
+     * Authoritative root check: `su -c id` must print uid=0. Tries direct
+     * exec first, then via `sh -c`; if the first attempt timed out (a root
+     * prompt was probably waiting), it is NOT retried — a second prompt
+     * would only confuse things. 10s timeout so an interactive prompt has
+     * time to be answered.
+     */
+    fun checkRoot(timeoutMs: Long = 10000): RootCheck {
+        val suPath = runPlain("which su", 3000).stdout.trim().takeIf { it.isNotEmpty() }
+            ?: listOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/magisk/.core/bin/su")
+                .firstOrNull { java.io.File(it).exists() }
+        val direct = runProcess(arrayOf("su", "-c", "id"), timeoutMs, Tier.SU)
+        val result = when {
+            direct.exitCode == 0 && direct.stdout.contains("uid=0") -> direct
+            direct.timedOut -> direct
+            else -> runPlain("su -c id", timeoutMs)
+        }
+        val granted = result.exitCode == 0 && result.stdout.contains("uid=0")
+        if (granted) rootGrantedOnce = true
+        return RootCheck(
+            granted,
+            result.stdout.trim(),
+            result.stderr.trim(),
+            result.exitCode,
+            result.timedOut,
+            suPath,
+        )
+    }
+
+    /** Force a fresh root check (ignores the cached-true shortcut). */
+    fun recheckRoot(timeoutMs: Long = 10000): RootCheck = checkRoot(timeoutMs)
+
     fun isRootAvailable(): Boolean {
-        cachedRoot?.let { return it }
-        val result = runPlain("su -c id", 3000)
-        val rooted = result.exitCode == 0 && result.stdout.contains("uid=0")
-        cachedRoot = rooted
-        return rooted
+        if (rootGrantedOnce) return true
+        return checkRoot().granted
+    }
+
+    // -- Permission diagnostics ----------------------------------------------
+    // One snapshot for the UI section and the /diagnostics endpoint, so
+    // "not detected" becomes actionable: state + exact check + raw result.
+
+    fun diagnostics(context: Context): JSONObject {
+        val a11y = TestBridgeService.isEnabled()
+        val shState = shizukuState(context)
+        val root = checkRoot()
+        val mp = ScreenshotHelper.isMediaProjectionActive()
+        return JSONObject().apply {
+            put("accessibility", JSONObject().apply {
+                put("state", if (a11y) "enabled" else "disabled")
+                put("check", "TestBridgeService.instance != null")
+                put("detail", if (a11y) "无障碍服务已开启" else "未开启：手势（点按/滑动）不可用，请在设置里开启「Muse 测试桥」")
+            })
+            put("shizuku", JSONObject().apply {
+                put("state", shState.name)
+                put("installed", isShizukuInstalled(context))
+                put("running", isShizukuRunning())
+                put("authorized", isShizukuAuthorized())
+                put("check", "PackageManager rikka.shizuku / Shizuku.pingBinder() / checkSelfPermission()")
+                put("detail", shizukuStateText(context))
+            })
+            put("root", JSONObject().apply {
+                put("state", if (root.granted) "granted" else "denied")
+                put("check", "su -c id (10s timeout) + which su")
+                put("stdout", root.stdout)
+                put("stderr", root.stderr)
+                put("exitCode", root.exitCode)
+                put("timedOut", root.timedOut)
+                put("suPath", root.suPath ?: JSONObject.NULL)
+                put("detail", if (root.granted) "Root 可用 ✓ (uid=0)" else "未拿到 root：请确认已在 Magisk/KernelSU 里给本 App 授权，或点「测试 Root」看原始输出")
+            })
+            put("mediaProjection", JSONObject().apply {
+                put("state", if (mp) "active" else "inactive")
+                put("check", "ScreenshotHelper.mediaProjection != null")
+                put("detail", if (mp) "屏幕录制已启动（截图备用通道）" else "未启动（截图走 Shizuku/root 的 screencap；都没有时才需要它）")
+            })
+        }
     }
 
     /** Run one command. [tier] may force SHIZUKU/SU/SH, or null for auto. */

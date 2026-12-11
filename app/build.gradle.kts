@@ -11,11 +11,30 @@ android {
         applicationId = "app.muse.devicebridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
+    }
+
+    // The debug APK is signed with a COMMITTED debug keystore
+    // (keystore/debug.keystore, standard debug credentials) instead of the
+    // ephemeral one CI generates per runner. Shizuku and Magisk/KernelSU
+    // grant per (package + signature), so a fresh keystore on every build
+    // made grants vanish after each update. This keystore is debug-only
+    // (well-known credentials, not a release key) and keeps the signature
+    // stable across builds. Its SHA-256 fingerprint is in the README.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("keystore/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

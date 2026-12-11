@@ -27,6 +27,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * Endpoints:
  *   GET  /                control web UI
  *   GET  /status          {accessibility, shizuku, root, screen, version}
+ *   GET  /diagnostics     per-permission state + exact check + raw result
  *   GET  /screenshot      PNG
  *   GET  /ui              UI hierarchy JSON
  *   POST /tap {x,y}  /swipe {x1,y1,x2,y2,durationMs}  /longpress {x,y}
@@ -155,6 +156,10 @@ class BridgeServer(
                 uri == "/status" && method == Method.GET -> {
                     if (!checkToken(session)) return unauthorized()
                     jsonResponse(statusJson())
+                }
+                uri == "/diagnostics" && method == Method.GET -> {
+                    if (!checkToken(session)) return unauthorized()
+                    jsonResponse(ShellRunner.diagnostics(context))
                 }
                 uri == "/screenshot" && method == Method.GET -> {
                     if (!checkToken(session)) return unauthorized()
@@ -358,7 +363,10 @@ class BridgeServer(
         wm.defaultDisplay.getRealMetrics(metrics)
         return JSONObject().apply {
             put("accessibility", TestBridgeService.isEnabled())
-            put("shizuku", ShellRunner.isShizukuAvailable())
+            put("shizuku", ShellRunner.isShizukuRunning())
+            put("shizukuInstalled", ShellRunner.isShizukuInstalled(context))
+            put("shizukuRunning", ShellRunner.isShizukuRunning())
+            put("shizukuState", ShellRunner.shizukuState(context).name)
             put("shizukuAuthorized", ShellRunner.isShizukuAuthorized())
             put("root", ShellRunner.isRootAvailable())
             put("mediaProjection", ScreenshotHelper.isMediaProjectionActive())

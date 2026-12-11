@@ -2,13 +2,40 @@
 
 一个装在安卓手机上的原生测试桥：无障碍手势注入 + Shizuku / Shell + 本地 HTTP 控制服务，让 AI（Muse）在真机上跑测试——点按、滑动、长按、截屏、读界面层级、跑脚本、导报告。网页工作台做不到往别的 App 里点按，这个 App 就是补这块的。
 
+## ⚠️ 从 v0.1.0 升级：必须先卸载旧版
+
+**v0.1.1 起，debug APK 用仓库里提交的固定 debug keystore 签名（`keystore/debug.keystore`，标准 debug 凭证，有效期至 2056）。** v0.1.0 的包是 CI 临时 keystore 签的，每次构建签名都不同——这正是 Shizuku / Magisk 里授权会"消失"的原因：授权是按（包名 + 签名）记的，签名一变，旧授权就对不上号了。
+
+所以：**装 v0.1.1 之前，先把旧的「Muse 测试桥」卸载掉**（Android 会拒绝签名不一致的覆盖安装）。装好新版后，Shizuku / root 只需授权一次，之后更新都会沿用同一个签名，授权不再消失。
+
+新签名证书 SHA-256 指纹：`81:42:C0:0E:50:E2:22:E3:4A:39:43:A9:4B:07:28:37:B0:50:D6:A6:01:C9:E2:E9:97:3C:0A:09:E2:7A:B5:E0`（`keytool -list -v -keystore keystore/debug.keystore` 可查）。这是 debug 专用 keystore（公开的 well-known 凭证），不是发布密钥。
+
 ## 安装
 
-1. 从 GitHub Actions 下载 debug APK（artifact `muse-device-bridge-debug`），安装到手机。
+1. 从 GitHub Actions 下载 debug APK（artifact `muse-device-bridge-debug`），安装到手机。**如果装过 v0.1.0，先卸载旧版（见上）。**
 2. 打开 App，点「打开无障碍设置」，开启 **Muse 测试桥**（没有它，手势注入不可用）。
 3. （可选但推荐）装 [Shizuku](https://shizuku.rikka.app/) 并用无线调试激活，然后在桥 App 里点「请求 Shizuku 授权」。有 Shizuku 才能跑 ADB 级命令（`screencap`、`svc`、`settings put`、`am` 等）；没有它就只有普通 `sh`，权限有限。
 4. （可选）点「启动屏幕录制」作为截图备用通道（没有 Shizuku/root 时截屏走它）。
 5. 点「启动服务」，用本机浏览器打开控制页（或扫二维码）。
+
+## 权限诊断
+
+主界面新增「权限诊断」区：无障碍 / Shizuku / Root / 屏幕录制各一项，写明状态、执行的检查、原始结果。点「重新检测」全部重测；点「测试 Root」单独跑 `su -c id`（10 秒超时），把 stdout/stderr/exitCode 原样显示出来。
+
+Shizuku 现在分四种状态显示，不再只有一个"未运行"：
+
+| 显示 | 含义 / 做法 |
+| --- | --- |
+| 未安装 | 没装 Shizuku App，点「打开 Shizuku」会跳应用商店页面 |
+| 已安装但未运行 | 装了、服务没起来：点「打开 Shizuku」，在 Shizuku 里点「启动」（无线调试激活**重启手机后会失效**，需重新启动） |
+| 运行中，未授权 | 服务在跑、还没给本 App 授权：点「请求 Shizuku 授权」 |
+| 已授权 ✓ | 正常 |
+
+如果之前在 Shizuku 里授权过、后来找不到了：八成是旧版签名变了（见上节），卸载重装 v0.1.1、授权一次即可；之后不会再丢。
+
+Root 检测不再缓存"无"的结果：以前第一次检测失败会一直记成无，即使后来授权了也还是显示无。现在每次打开页面都会重测，授权后点「重新检测」或「测试 Root」就能看到 uid=0 的原始输出。
+
+控制页也有对应的 `GET /diagnostics` 接口（JSON，见下表）。
 
 ## 控制页
 
@@ -20,7 +47,8 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/status` | 无障碍/Shizuku/root/屏幕/版本 |
+| GET | `/status` | 无障碍/Shizuku/root/屏幕/版本（Shizuku 含 installed/running/state 三态） |
+| GET | `/diagnostics` | 每项权限的状态 + 执行的检查 + 原始结果（JSON） |
 | GET | `/screenshot` | PNG（头 `X-Shot-Source` 说明来源） |
 | GET | `/ui` | 界面层级 JSON |
 | POST | `/tap` `{x,y}` | 点按 |
