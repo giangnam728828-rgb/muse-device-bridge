@@ -71,12 +71,22 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            ScreenshotHelper.startMediaProjection(this, result.resultCode, result.data!!)
-            Toast.makeText(this, "屏幕录制已启动（截图备用通道）", Toast.LENGTH_SHORT).show()
+            // Only report success when the projection is really live:
+            // getMediaProjection() throws SecurityException on Android 14+
+            // without a mediaProjection foreground service, and the old code
+            // toasted "started" unconditionally while it had failed.
+            val ok = ScreenshotHelper.startMediaProjection(this, result.resultCode, result.data!!)
+            if (ok) {
+                Toast.makeText(this, "屏幕录制已启动（截图备用通道）", Toast.LENGTH_SHORT).show()
+            } else {
+                val reason = ScreenshotHelper.lastError ?: "未知错误"
+                Toast.makeText(this, "屏幕录制启动失败：$reason", Toast.LENGTH_LONG).show()
+            }
         } else {
             Toast.makeText(this, "未授予屏幕录制权限", Toast.LENGTH_SHORT).show()
         }
         refreshStatus()
+        refreshDiagnostics()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -178,6 +188,14 @@ class MainActivity : AppCompatActivity() {
             ScreenshotHelper.stopMediaProjection()
             Toast.makeText(this, "屏幕录制已停止", Toast.LENGTH_SHORT).show()
         } else {
+            // getMediaProjection() needs a mediaProjection foreground service
+            // already running (Android 14+). Start the bridge service first
+            // if it is off — the user takes a second to confirm the system
+            // dialog, so the service is in the foreground by then.
+            if (!BridgeForegroundService.isRunning()) {
+                BridgeForegroundService.start(this)
+                Toast.makeText(this, "正在启动桥服务…确认后将开始录屏", Toast.LENGTH_SHORT).show()
+            }
             val intent = ScreenshotHelper.createScreenCaptureIntent(this)
             mediaProjectionLauncher.launch(intent)
         }

@@ -42,6 +42,11 @@ object ScreenshotHelper {
     @Volatile
     private var captureSize: Pair<Int, Int>? = null
 
+    /** Reason the last startMediaProjection() call failed, if any. */
+    @Volatile
+    var lastError: String? = null
+        private set
+
     fun isMediaProjectionActive(): Boolean = mediaProjection != null
 
     fun createScreenCaptureIntent(context: Context): Intent {
@@ -49,9 +54,16 @@ object ScreenshotHelper {
         return mgr.createScreenCaptureIntent()
     }
 
-    fun startMediaProjection(context: Context, resultCode: Int, data: Intent) {
-        try {
-            stopMediaProjection()
+    /**
+     * Start MediaProjection from a granted capture intent.
+     * Returns true only if the VirtualDisplay was created and the projection
+     * is live. On failure returns false and records the reason in [lastError]
+     * (callers must not report success when this returns false).
+     */
+    fun startMediaProjection(context: Context, resultCode: Int, data: Intent): Boolean {
+        stopMediaProjection()
+        lastError = null
+        return try {
             val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val projection = mgr.getMediaProjection(resultCode, data)
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -71,9 +83,12 @@ object ScreenshotHelper {
             virtualDisplay = display
             captureSize = w to h
             Log.i(TAG, "MediaProjection started ${w}x$h")
+            true
         } catch (e: Exception) {
             Log.e(TAG, "startMediaProjection failed", e)
+            lastError = e.message ?: e.javaClass.simpleName
             stopMediaProjection()
+            false
         }
     }
 

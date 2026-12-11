@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -93,7 +94,20 @@ class BridgeForegroundService : Service() {
             .setContentIntent(pending)
             .setOngoing(true)
             .build()
-        startForeground(NOTIF_ID, notification)
+        // Run with both foreground-service types: specialUse for the HTTP
+        // server, mediaProjection so MediaProjectionManager.getMediaProjection()
+        // works on Android 14+ (it throws SecurityException without a
+        // mediaProjection foreground service). The 3-arg overload needs
+        // API 29+; older devices fall back to the 2-arg call.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIF_ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
 
         for (port in 8080..8090) {
             try {

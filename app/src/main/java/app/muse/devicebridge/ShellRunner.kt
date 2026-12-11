@@ -260,7 +260,8 @@ object ShellRunner {
             put("mediaProjection", JSONObject().apply {
                 put("state", if (mp) "active" else "inactive")
                 put("check", "ScreenshotHelper.mediaProjection != null")
-                put("detail", if (mp) "屏幕录制已启动（截图备用通道）" else "未启动（截图走 Shizuku/root 的 screencap；都没有时才需要它）")
+                put("lastError", ScreenshotHelper.lastError ?: JSONObject.NULL)
+                put("detail", if (mp) "屏幕录制已启动（截图备用通道）" else "未启动（截图走 Shizuku/root 的 screencap；都没有时才需要它）" + (ScreenshotHelper.lastError?.let { "；上次失败：$it" } ?: ""))
             })
         }
     }
