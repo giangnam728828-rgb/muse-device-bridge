@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Muse 真机测试桥</string>
+    <string name="accessibility_service_label">Muse 测试桥</string>
+    <string name="accessibility_service_description">为 Muse 真机测试桥提供手势注入（点按、滑动、长按、按键）与界面层级读取。仅在测试时使用。</string>
+</resources>

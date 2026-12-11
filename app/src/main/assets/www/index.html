@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muse 真机测试桥</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 12px; background: #f4f4f5; color: #18181b; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  h2 { font-size: 16px; margin: 16px 0 8px; }
+  .card { background: #fff; border: 1px solid #e4e4e7; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 13px; background: #e4e4e7; }
+  .pill.ok { background: #dcfce7; }
+  .pill.bad { background: #fee2e2; }
+  input, select, button { font-size: 15px; padding: 8px 10px; border-radius: 8px; border: 1px solid #d4d4d8; }
+  input, select { background: #fff; }
+  button { background: #6750a4; color: #fff; border: none; cursor: pointer; }
+  button.secondary { background: #52525b; }
+  button:disabled { opacity: .5; cursor: default; }
+  #shot { width: 100%; max-width: 480px; display: block; border: 1px solid #d4d4d8; border-radius: 8px; background: #000; }
+  #log { white-space: pre-wrap; font-family: monospace; font-size: 12px; max-height: 240px; overflow: auto; background: #18181b; color: #e4e4e7; padding: 10px; border-radius: 8px; }
+  #report { white-space: pre-wrap; font-family: monospace; font-size: 13px; }
+  .field { display: flex; flex-direction: column; gap: 2px; }
+  .field label { font-size: 12px; color: #52525b; }
+  .muted { color: #71717a; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>Muse 真机测试桥</h1>
+<p class="muted">控制页（本机 / 局域网）。所有操作都要经过配对 token；请勿公开分享本页地址。</p>
+
+<div class="card" id="statusCard">
+  <h2>状态</h2>
+  <div class="row" id="statusPills"><span class="pill">加载中…</span></div>
+  <p class="muted" id="statusDetail"></p>
+  <div class="row">
+    <button id="btnShot">刷新截图</button>
+    <label><input type="checkbox" id="autoShot" checked> 截图自动刷新（2s）</label>
+  </div>
+</div>
+
+<div class="card">
+  <h2>实时屏幕</h2>
+  <img id="shot" alt="设备屏幕（点按图片可按坐标点按）">
+  <p class="muted">点按图片：按图片上的相对坐标换算为真机坐标并点按。需要无障碍服务开启。</p>
+</div>
+
+<div class="card">
+  <h2>手势</h2>
+  <div class="row">
+    <div class="field"><label>点按 X</label><input id="tapX" type="number" value="540" style="width:90px"></div>
+    <div class="field"><label>点按 Y</label><input id="tapY" type="number" value="1200" style="width:90px"></div>
+    <button id="btnTap">点按</button>
+    <button id="btnLong" class="secondary">长按</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <div class="field"><label>滑动 x1</label><input id="swX1" type="number" value="540" style="width:80px"></div>
+    <div class="field"><label>y1</label><input id="swY1" type="number" value="1800" style="width:80px"></div>
+    <div class="field"><label>x2</label><input id="swX2" type="number" value="540" style="width:80px"></div>
+    <div class="field"><label>y2</label><input id="swY2" type="number" value="600" style="width:80px"></div>
+    <div class="field"><label>时长 ms</label><input id="swDur" type="number" value="400" style="width:80px"></div>
+    <button id="btnSwipe">滑动</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button id="btnBack" class="secondary">返回</button>
+    <button id="btnHome" class="secondary">主页</button>
+    <button id="btnRecents" class="secondary">最近任务</button>
+    <button id="btnScrollF" class="secondary">向下滚动</button>
+    <button id="btnScrollB" class="secondary">向上滚动</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <div class="field"><label>按文字点按</label><input id="findText" type="text" placeholder="例如：设置" style="width:180px"></div>
+    <button id="btnFind">查找并点按</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <div class="field"><label>输入文字（聚焦的输入框）</label><input id="inputText" type="text" placeholder="要输入的文字" style="width:220px"></div>
+    <button id="btnInput">输入</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>脚本</h2>
+  <div class="row">
+    <select id="scriptSel" style="flex:1"></select>
+    <button id="btnRun">运行</button>
+  </div>
+  <p class="muted" id="scriptDesc"></p>
+  <pre id="report">尚未运行。</pre>
+</div>
+
+<div class="card">
+  <h2>Shell</h2>
+  <div class="row">
+    <input id="shellCmd" type="text" placeholder="例如：dumpsys activity top | head -20" style="flex:1">
+    <button id="btnShell">执行</button>
+  </div>
+  <pre id="shellOut" style="white-space:pre-wrap;font-size:13px"></pre>
+</div>
+
+<div class="card">
+  <h2>日志</h2>
+  <div id="log">—</div>
+</div>
+
+<script>
+const TOKEN = "__BRIDGE_TOKEN__";
+const q = (p) => p + (p.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN);
+async function api(path, method, body) {
+  const r = await fetch(q(path), {
+    method: method || "GET",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const t = await r.text();
+  try { return JSON.parse(t); } catch (e) { return { raw: t, http: r.status }; }
+}
+function pill(label, ok) {
+  return '<span class="pill ' + (ok ? "ok" : "bad") + '">' + label + ": " + (ok ? "✓" : "✗") + "</span>";
+}
+async function refreshStatus() {
+  try {
+    const s = await api("/status");
+    document.getElementById("statusPills").innerHTML =
+      pill("无障碍", s.accessibility) + " " +
+      pill("Shizuku", s.shizuku) + " " +
+      pill("Root", s.root) + " " +
+      pill("录屏", s.mediaProjection);
+    document.getElementById("statusDetail").textContent =
+      "屏幕 " + (s.screen ? s.screen.w + "x" + s.screen.h : "?") +
+      " · 机型 " + (s.model || "?") + " · Android " + (s.android || "?") +
+      " · 版本 " + (s.version || "?") + " · 局域网 " + (s.lanAddress || "无");
+  } catch (e) { /* ignore */ }
+}
+async function refreshShot() {
+  const img = document.getElementById("shot");
+  img.src = q("/screenshot") + "&t=" + Date.now();
+}
+async function refreshLog() {
+  try {
+    const j = await api("/log");
+    document.getElementById("log").textContent = (j.log || []).slice(-60).join("\n") || "—";
+  } catch (e) { /* ignore */ }
+}
+async function loadScripts() {
+  const j = await api("/scripts");
+  const sel = document.getElementById("scriptSel");
+  sel.innerHTML = "";
+  (j.scripts || []).forEach(s => {
+    const o = document.createElement("option");
+    o.value = s.id; o.textContent = s.name + "（" + s.stepCount + " 步）";
+    o.dataset.desc = s.description || "";
+    sel.appendChild(o);
+  });
+  const upd = () => {
+    const o = sel.options[sel.selectedIndex];
+    document.getElementById("scriptDesc").textContent = o ? o.dataset.desc : "";
+  };
+  sel.onchange = upd; upd();
+}
+document.getElementById("btnShot").onclick = refreshShot;
+document.getElementById("btnTap").onclick = async () => {
+  const r = await api("/tap", "POST", { x: +document.getElementById("tapX").value, y: +document.getElementById("tapY").value });
+  alert(JSON.stringify(r));
+  refreshShot();
+};
+document.getElementById("btnLong").onclick = async () => {
+  const r = await api("/longpress", "POST", { x: +document.getElementById("tapX").value, y: +document.getElementById("tapY").value });
+  alert(JSON.stringify(r));
+  refreshShot();
+};
+document.getElementById("btnSwipe").onclick = async () => {
+  const r = await api("/swipe", "POST", {
+    x1: +document.getElementById("swX1").value, y1: +document.getElementById("swY1").value,
+    x2: +document.getElementById("swX2").value, y2: +document.getElementById("swY2").value,
+    durationMs: +document.getElementById("swDur").value
+  });
+  alert(JSON.stringify(r));
+  refreshShot();
+};
+document.getElementById("btnBack").onclick = async () => { await api("/key", "POST", { key: "back" }); refreshShot(); };
+document.getElementById("btnHome").onclick = async () => { await api("/key", "POST", { key: "home" }); refreshShot(); };
+document.getElementById("btnRecents").onclick = async () => { await api("/key", "POST", { key: "recents" }); refreshShot(); };
+document.getElementById("btnScrollF").onclick = async () => { await api("/shell", "POST", { cmd: "input swipe 540 1800 540 600 300" }); refreshShot(); };
+document.getElementById("btnScrollB").onclick = async () => { await api("/shell", "POST", { cmd: "input swipe 540 600 540 1800 300" }); refreshShot(); };
+document.getElementById("btnFind").onclick = async () => {
+  const r = await api("/find", "POST", { text: document.getElementById("findText").value });
+  alert(JSON.stringify(r));
+  refreshShot();
+};
+document.getElementById("btnInput").onclick = async () => {
+  const r = await api("/input", "POST", { text: document.getElementById("inputText").value });
+  alert(JSON.stringify(r));
+  refreshShot();
+};
+document.getElementById("btnRun").onclick = async () => {
+  const sel = document.getElementById("scriptSel");
+  const btn = document.getElementById("btnRun");
+  btn.disabled = true;
+  document.getElementById("report").textContent = "运行中…";
+  try {
+    const r = await api("/run", "POST", { scriptId: sel.value });
+    let out = "脚本：" + r.scriptName + "  runId=" + r.runId + "\n通过 " + r.passed + " / 失败 " + r.failed + "\n";
+    (r.steps || []).forEach(s => { out += (s.ok ? "✓ " : "✗ ") + "#" + s.index + " " + s.name + " (" + s.ms + "ms): " + s.note + "\n"; });
+    document.getElementById("report").textContent = out;
+  } catch (e) {
+    document.getElementById("report").textContent = "运行失败：" + e;
+  }
+  btn.disabled = false;
+  refreshShot();
+};
+document.getElementById("btnShell").onclick = async () => {
+  const cmd = document.getElementById("shellCmd").value;
+  const r = await api("/shell", "POST", { cmd: cmd });
+  document.getElementById("shellOut").textContent = "tier=" + r.tier + " exit=" + r.exitCode + "\n" + (r.stdout || "") + (r.stderr ? "\n[stderr]\n" + r.stderr : "");
+};
+document.getElementById("shot").onclick = async (ev) => {
+  const img = ev.target;
+  const rect = img.getBoundingClientRect();
+  const rx = (ev.clientX - rect.left) / rect.width;
+  const ry = (ev.clientY - rect.top) / rect.height;
+  const s = await api("/status");
+  if (!s.screen) return;
+  const x = Math.round(rx * s.screen.w);
+  const y = Math.round(ry * s.screen.h);
+  const r = await api("/tap", "POST", { x: x, y: y });
+  console.log("tap", x, y, r);
+  setTimeout(refreshShot, 500);
+};
+refreshStatus(); loadScripts(); refreshShot(); refreshLog();
+setInterval(() => { if (document.getElementById("autoShot").checked) refreshShot(); }, 2000);
+setInterval(refreshStatus, 5000);
+setInterval(refreshLog, 5000);
+</script>
+</body>
+</html>

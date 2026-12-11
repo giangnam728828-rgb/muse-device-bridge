@@ -1,0 +1,1 @@
+{"description":"最快验证桥本身是否正常：截屏、界面层级、返回、主页。跑完 10 秒内出结果。","id":"smoke","name":"冒烟测试（快速自检）","steps":[{"name":"01 截屏","type":"screenshot"},{"name":"02 界面层级","type":"dump"},{"key":"back","name":"03 按返回","type":"key"},{"ms":800,"name":"04 等待","type":"wait"},{"key":"home","name":"05 按主页","type":"key"},{"ms":800,"name":"06 等待","type":"wait"},{"name":"07 截屏（主页）","type":"screenshot"}]}
