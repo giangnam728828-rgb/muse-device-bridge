@@ -66,8 +66,18 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- Shizuku provider is supplied by dev.rikka.shizuku:provider and
-             merged automatically; do not redeclare it here. -->
+        <!-- Shizuku binder delivery: the Shizuku server sends the binder to
+             client apps through this ContentProvider. The provider AAR does
+             NOT declare it in its own manifest, so it must be declared here
+             (per ShizukuProvider javadoc); without it, pingBinder() is always
+             false, requestPermission() does nothing, and this app never
+             appears in Shizuku's authorized-apps list. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
     </application>
 
