@@ -19,6 +19,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # Cache Gradle dependencies between runs: without this every build
+          # re-downloads the whole classpath from Maven Central on a fresh
+          # runner, and shared runner IPs get HTTP 429 (Too Many Requests).
+          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
