@@ -107,7 +107,9 @@ object ShellRunner {
         }
     }
 
-    /** Open the Shizuku app; if it is not installed, open its store page. */
+    /** Open the Shizuku app; if it is not installed, open its GitHub
+     *  releases page in the browser (no Google Play in mainland China, and
+     *  the vivo built-in store does not carry Shizuku). */
     fun openShizukuApp(context: Context): Boolean {
         return try {
             val launch = context.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)?.apply {
@@ -116,10 +118,13 @@ object ShellRunner {
             if (launch != null) {
                 context.startActivity(launch)
             } else {
-                val store = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$SHIZUKU_PACKAGE")).apply {
+                val releases = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://github.com/RikkaApps/Shizuku/releases"),
+                ).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                context.startActivity(store)
+                context.startActivity(releases)
             }
             true
         } catch (e: Exception) {

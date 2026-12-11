@@ -13,6 +13,14 @@
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
 
+    <!-- Android 11+ package visibility: without this, getPackageInfo /
+         getLaunchIntentForPackage for rikka.shizuku throw / return null even
+         when Shizuku is installed and running. One specific package only;
+         do NOT add QUERY_ALL_PACKAGES. -->
+    <queries>
+        <package android:name="rikka.shizuku" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
