@@ -14,11 +14,14 @@
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
 
     <!-- Android 11+ package visibility: without this, getPackageInfo /
-         getLaunchIntentForPackage for rikka.shizuku throw / return null even
-         when Shizuku is installed and running. One specific package only;
-         do NOT add QUERY_ALL_PACKAGES. -->
+         getLaunchIntentForPackage for moe.shizuku.privileged.api throw /
+         return null even when Shizuku is installed and running.
+         NOTE: the Shizuku app's Android package is
+         "moe.shizuku.privileged.api" — "rikka.shizuku" is only the Shizuku
+         API library's Java package name, not the app. One specific package
+         only; do NOT add QUERY_ALL_PACKAGES. -->
     <queries>
-        <package android:name="rikka.shizuku" />
+        <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
     <application

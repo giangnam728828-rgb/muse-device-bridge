@@ -40,7 +40,16 @@ object ShellRunner {
         }
     }
 
-    const val SHIZUKU_PACKAGE = "rikka.shizuku"
+    // The Shizuku APP's Android package name. NOTE: "rikka.shizuku" is only
+    // the Shizuku API library's Java package name, NOT the app — the real
+    // app package is "moe.shizuku.privileged.api" (verified from the
+    // official Shizuku APK). Using the wrong name made getPackageInfo()
+    // always throw and getLaunchIntentForPackage() always return null.
+    const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+
+    // Shizuku launcher activity (verified from the official Shizuku APK),
+    // used as an explicit fallback when getLaunchIntentForPackage() fails.
+    const val SHIZUKU_LAUNCHER_ACTIVITY = "moe.shizuku.manager.MainActivity"
 
     // -- Shizuku state: three separate checks, not one black box ------------
     // pingBinder() alone cannot tell "not installed" from "installed but the
@@ -74,9 +83,15 @@ object ShellRunner {
     }
 
     fun shizukuState(context: Context): ShizukuState {
+        // Check the binder FIRST: pingBinder() goes through the Shizuku
+        // provider, which knows the correct package, so a running service is
+        // the strongest signal. PackageManager visibility must never mask a
+        // working service and block requestPermission().
+        if (isShizukuRunning()) {
+            return if (isShizukuAuthorized()) ShizukuState.AUTHORIZED else ShizukuState.RUNNING_UNAUTHORIZED
+        }
         if (!isShizukuInstalled(context)) return ShizukuState.NOT_INSTALLED
-        if (!isShizukuRunning()) return ShizukuState.INSTALLED_NOT_RUNNING
-        return if (isShizukuAuthorized()) ShizukuState.AUTHORIZED else ShizukuState.RUNNING_UNAUTHORIZED
+        return ShizukuState.INSTALLED_NOT_RUNNING
     }
 
     fun shizukuStateText(context: Context): String = when (shizukuState(context)) {
@@ -118,13 +133,25 @@ object ShellRunner {
             if (launch != null) {
                 context.startActivity(launch)
             } else {
-                val releases = Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse("https://github.com/RikkaApps/Shizuku/releases"),
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // Explicit launcher-activity fallback: PackageManager may
+                // still fail to resolve the launch intent even when the app
+                // is installed (e.g. visibility quirks); go direct.
+                try {
+                    val direct = Intent().apply {
+                        component = ComponentName(SHIZUKU_PACKAGE, SHIZUKU_LAUNCHER_ACTIVITY)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(direct)
+                } catch (e2: Exception) {
+                    Log.w(TAG, "direct Shizuku launch failed: ${e2.message}")
+                    val releases = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/RikkaApps/Shizuku/releases"),
+                    ).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(releases)
                 }
-                context.startActivity(releases)
             }
             true
         } catch (e: Exception) {
@@ -216,7 +243,7 @@ object ShellRunner {
                 put("installed", isShizukuInstalled(context))
                 put("running", isShizukuRunning())
                 put("authorized", isShizukuAuthorized())
-                put("check", "PackageManager rikka.shizuku / Shizuku.pingBinder() / checkSelfPermission()")
+                put("check", "PackageManager moe.shizuku.privileged.api / Shizuku.pingBinder() / checkSelfPermission()")
                 put("detail", shizukuStateText(context))
             })
             put("root", JSONObject().apply {
