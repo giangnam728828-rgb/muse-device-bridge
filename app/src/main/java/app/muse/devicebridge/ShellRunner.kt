@@ -101,9 +101,40 @@ object ShellRunner {
         return runProcess(arrayOf("su", "-c", cmd), timeoutMs, Tier.SU)
     }
 
+    /**
+     * Shizuku.newProcess is private in API 13 (Shizuku hid it; the documented
+     * path is a full UserService). We call it via reflection, pinned to
+     * 13.1.5, and fall back to su/sh if reflection fails. This keeps the
+     * Shizuku shell tier without a whole AIDL service.
+     */
+    private val newProcessMethod: java.lang.reflect.Method? by lazy {
+        try {
+            Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java,
+            ).apply { isAccessible = true }
+        } catch (e: Exception) {
+            Log.w(TAG, "Shizuku.newProcess not found: ${e.message}")
+            null
+        }
+    }
+
+    private fun newShizukuProcess(cmd: String): Process? {
+        val method = newProcessMethod ?: return null
+        return try {
+            method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as? Process
+        } catch (e: Exception) {
+            Log.w(TAG, "Shizuku.newProcess invoke failed: ${e.message}")
+            null
+        }
+    }
+
     private fun runShizuku(cmd: String, timeoutMs: Long): ShellResult {
         return try {
-            val process = Shizuku.newProcess(arrayOf("sh", "-c", cmd), null, null)
+            val process = newShizukuProcess(cmd)
+                ?: return ShellResult("", "shizuku newProcess unavailable", -1, Tier.SHIZUKU)
             val outBuf = ByteArrayOutputStream()
             val errBuf = ByteArrayOutputStream()
             val outThread = Thread { process.inputStream.copyTo(outBuf) }.apply { start() }
@@ -171,7 +202,7 @@ object ShellRunner {
     private fun runRawBytes(cmd: String, timeoutMs: Long, tier: Tier): ByteArray? {
         return try {
             val process = when (tier) {
-                Tier.SHIZUKU -> Shizuku.newProcess(arrayOf("sh", "-c", cmd), null, null)
+                Tier.SHIZUKU -> newShizukuProcess(cmd) ?: return null
                 Tier.SU -> Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
                 Tier.SH -> Runtime.getRuntime().exec(arrayOf("sh", "-c", cmd))
             }
